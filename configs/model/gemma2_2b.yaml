@@ -1,0 +1,12 @@
+# configs/model/gemma2_2b.yaml
+backbone_name: "gemma2-2b"
+load_in_4bit: true
+bnb_4bit_quant_type: "nf4"
+bnb_4bit_compute_dtype: "bfloat16"
+bnb_4bit_use_double_quant: true
+device_map: "auto"
+trust_remote_code: true
+torch_dtype: "bfloat16"
+attn_implementation: null
+max_seq_len: 8192
+cache_dir: null

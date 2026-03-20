@@ -1,0 +1,15 @@
+# configs/eval/default.yaml
+output_dir: "outputs/eval"
+num_seeds: 3
+benchmarks:
+  - "toolbench"
+  - "apibank"
+  - "stabletoolbench"
+max_samples: null
+reference_trajectories_file: null
+toolbench_ref_file: "data/processed/toolbench_reference.jsonl"
+apibank_ref_file: "data/processed/apibank_reference.jsonl"
+seeds:
+  - 0
+  - 1
+  - 2

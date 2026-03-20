@@ -1,0 +1,11 @@
+# configs/inference/default.yaml
+mode: "ramtl"          # "ramtl" | "react" | "prompt_role" | "toolbench" | "got"
+temperature: 0.6
+top_p: 0.95
+max_new_tokens: 512
+max_steps: 15
+routing_mode: "top2"   # "single" | "top2" | "soft"
+max_retries: 3
+retry_delay_s: 1.0
+log_dir: "outputs/inference_logs"
+seed: 42

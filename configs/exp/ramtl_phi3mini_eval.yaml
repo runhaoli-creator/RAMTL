@@ -1,0 +1,98 @@
+# configs/exp/ramtl_phi3mini_eval.yaml
+# RAMTL Phi-3-Mini-4K-Instruct evaluation
+
+seed: 42
+log_level: "INFO"
+num_roles: 5
+method: "ramtl"
+checkpoint: "outputs/sft_v3/phi3mini_ramtl/epoch_1"
+
+backbone:
+  backbone_name: "phi3-mini"
+  load_in_4bit: true
+  bnb_4bit_quant_type: "nf4"
+  bnb_4bit_compute_dtype: "bfloat16"
+  bnb_4bit_use_double_quant: true
+  device_map: "auto"
+  trust_remote_code: true
+  torch_dtype: "bfloat16"
+  attn_implementation: null
+  max_seq_len: 4096
+  cache_dir: null
+
+lora:
+  r: 16
+  lora_alpha: 32
+  lora_dropout: 0.05
+  bias: "none"
+  task_type: "CAUSAL_LM"
+  target_modules: []
+  r_overrides: {}
+
+router:
+  mlp_hidden: 256
+  dropout: 0.1
+  routing_mode: "top2"
+  gumbel_tau: 1.0
+  entropy_coeff: 1.0e-3
+  top_k: 2
+  action_vocab_size: 16
+  action_embed_dim: 64
+  num_failure_flags: 4
+
+inference:
+  mode: "ramtl"
+  temperature: 0.6
+  top_p: 0.95
+  max_new_tokens: 512
+  max_steps: 15
+  routing_mode: "top2"
+  max_retries: 3
+  retry_delay_s: 1.0
+  log_dir: "outputs/inference_logs/phi3mini_ramtl"
+  seed: 42
+
+eval:
+  output_dir: "outputs/eval_v3/phi3mini_ramtl"
+  num_seeds: 3
+  benchmarks:
+    - "toolbench"
+    - "apibank"
+    - "stabletoolbench"
+  max_samples: null
+  reference_trajectories_file: null
+  toolbench_ref_file: "data/processed/toolbench_reference.jsonl"
+  apibank_ref_file: "data/processed/apibank_reference.jsonl"
+  seeds: [0, 1, 2]
+
+data:
+  apibank:
+    data_dir: "data/raw/apibank"
+    tool_spec_file: "api_data.json"
+    train_file: "train_dialogs.jsonl"
+    eval_file: "eval_dialogs.jsonl"
+    cache_dir: "data/cache/apibank"
+    max_retries: 3
+    timeout_s: 30.0
+    inject_failure_rate: 0.0
+    seed: 42
+  toolbench:
+    data_dir: "data/raw/toolbench"
+    tool_root_dir: "data/raw/toolbench/tools"
+    train_file: "data/raw/toolbench/train.jsonl"
+    eval_file: "data/raw/toolbench/eval.jsonl"
+    cache_dir: "data/cache/toolbench"
+    subsets: ["G1_instruction", "G2_category", "G3_instruction"]
+    max_tools_per_call: 5
+    inject_failure_rate: 0.0
+    seed: 42
+  stabletoolbench:
+    data_dir: "data/raw/stabletoolbench"
+    tool_root_dir: "data/raw/stabletoolbench/tools"
+    train_file: "data/raw/stabletoolbench/train.jsonl"
+    eval_file: "data/raw/stabletoolbench/eval.jsonl"
+    cache_dir: "data/cache/stabletoolbench"
+    virtual_api_url: null
+    inject_failure_rate: 0.2
+    seed: 42
+    num_eval_seeds: 3

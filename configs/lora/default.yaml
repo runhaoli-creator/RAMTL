@@ -1,0 +1,8 @@
+# configs/lora/default.yaml
+r: 16
+lora_alpha: 32
+lora_dropout: 0.05
+bias: "none"
+task_type: "CAUSAL_LM"
+target_modules: []    # Overridden from backbone registry
+r_overrides: {}       # Per-role rank overrides (empty = all roles use r)

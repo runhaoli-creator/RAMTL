@@ -1,0 +1,18 @@
+# configs/train/dpo_default.yaml
+output_dir: "outputs/dpo"
+preference_data_file: "data/processed/dpo_pairs.jsonl"
+
+beta: 0.1
+learning_rate: 5.0e-6
+num_epochs: 1
+per_device_batch_size: 1
+gradient_accumulation_steps: 16
+max_length: 4096
+max_prompt_length: 2048
+bf16: true
+warmup_ratio: 0.05
+
+train_router: true
+lambda_router: 0.2
+
+seed: 42

@@ -1,0 +1,56 @@
+# configs/exp/ramtl_phi3mini_dpo.yaml
+# Stage 3 DPO on Phi-3-Mini-4K-Instruct
+
+seed: 42
+log_level: "INFO"
+num_roles: 5
+sft_checkpoint: "outputs/sft_v3/phi3mini_ramtl/epoch_1"
+
+backbone:
+  backbone_name: "phi3-mini"
+  load_in_4bit: true
+  bnb_4bit_quant_type: "nf4"
+  bnb_4bit_compute_dtype: "bfloat16"
+  bnb_4bit_use_double_quant: true
+  device_map: "auto"
+  trust_remote_code: true
+  torch_dtype: "bfloat16"
+  attn_implementation: null
+  max_seq_len: 4096
+  cache_dir: null
+
+lora:
+  r: 16
+  lora_alpha: 32
+  lora_dropout: 0.05
+  bias: "none"
+  task_type: "CAUSAL_LM"
+  target_modules: []
+  r_overrides: {}
+
+router:
+  mlp_hidden: 256
+  dropout: 0.1
+  routing_mode: "top2"
+  gumbel_tau: 1.0
+  entropy_coeff: 1.0e-3
+  top_k: 2
+  action_vocab_size: 16
+  action_embed_dim: 64
+  num_failure_flags: 4
+
+dpo:
+  output_dir: "outputs/dpo_v3/phi3mini_ramtl"
+  preference_data_file: "data/processed/dpo_pairs.jsonl"
+  beta: 0.1
+  learning_rate: 8.0e-6    # slightly higher than mistral due to smaller model
+  num_epochs: 1
+  per_device_batch_size: 2
+  gradient_accumulation_steps: 8
+  max_length: 4096
+  max_prompt_length: 2048
+  bf16: true
+  warmup_ratio: 0.05
+  train_router: true
+  lambda_router: 0.2
+  seed: 42

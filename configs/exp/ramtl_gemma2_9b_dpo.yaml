@@ -1,0 +1,56 @@
+# configs/exp/ramtl_gemma2_9b_dpo.yaml
+# Stage 3 DPO on Gemma-2-9B
+
+seed: 42
+log_level: "INFO"
+num_roles: 5
+sft_checkpoint: "outputs/sft_v3/gemma2_9b_ramtl/epoch_1"
+
+backbone:
+  backbone_name: "gemma2-9b"
+  load_in_4bit: true
+  bnb_4bit_quant_type: "nf4"
+  bnb_4bit_compute_dtype: "bfloat16"
+  bnb_4bit_use_double_quant: true
+  device_map: "auto"
+  trust_remote_code: true
+  torch_dtype: "bfloat16"
+  attn_implementation: null
+  max_seq_len: 8192
+  cache_dir: null
+
+lora:
+  r: 16
+  lora_alpha: 32
+  lora_dropout: 0.05
+  bias: "none"
+  task_type: "CAUSAL_LM"
+  target_modules: []
+  r_overrides: {}
+
+router:
+  mlp_hidden: 512
+  dropout: 0.1
+  routing_mode: "top2"
+  gumbel_tau: 1.0
+  entropy_coeff: 1.0e-3
+  top_k: 2
+  action_vocab_size: 16
+  action_embed_dim: 64
+  num_failure_flags: 4
+
+dpo:
+  output_dir: "outputs/dpo_v3/gemma2_9b_ramtl"
+  preference_data_file: "data/processed/dpo_pairs.jsonl"
+  beta: 0.1
+  learning_rate: 5.0e-6
+  num_epochs: 1
+  per_device_batch_size: 1
+  gradient_accumulation_steps: 16
+  max_length: 8192
+  max_prompt_length: 2048
+  bf16: true
+  warmup_ratio: 0.05
+  train_router: true
+  lambda_router: 0.2
+  seed: 42

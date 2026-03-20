@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.py[cod]
+*.so
+.eggs/
+*.egg-info/
+dist/
+build/
+
+# Env
+.env
+.venv
+venv/
+
+# Data (large files)
+data/raw/
+data/cache/
+
+# Outputs
+outputs/
+!outputs/.gitkeep
+
+# Checkpoints
+*.pt
+*.safetensors
+*.bin
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# Logs
+*.log
+wandb/
+runs/

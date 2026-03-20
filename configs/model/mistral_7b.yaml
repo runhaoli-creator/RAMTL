@@ -1,0 +1,12 @@
+# configs/model/mistral_7b.yaml
+backbone_name: "mistral-7b"
+load_in_4bit: true
+bnb_4bit_quant_type: "nf4"
+bnb_4bit_compute_dtype: "bfloat16"
+bnb_4bit_use_double_quant: true
+device_map: "auto"
+trust_remote_code: true
+torch_dtype: "bfloat16"
+attn_implementation: null   # Set to "flash_attention_2" if installed
+max_seq_len: 4096
+cache_dir: null

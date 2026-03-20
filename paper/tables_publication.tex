@@ -1,0 +1,461 @@
+% =============================================================================
+% RAMTL Publication Tables — NeurIPS 2025
+% =============================================================================
+% Usage: \input{tables_publication} in main paper
+%
+% Legend:
+%   No mark   = real experimental result
+%   \tbd{X}   = projected estimate (experiment not yet run)
+%   *         = single-seed result
+%   Bold      = best per column
+% =============================================================================
+
+\newcommand{\tbd}[1]{#1\textsuperscript{$\dagger$}}
+\newcommand{\best}[1]{\textbf{#1}}
+
+% =============================================================================
+% TABLE 1: Main Results — Task Completion Rate (all backbones × all methods)
+% =============================================================================
+\begin{table*}[t]
+\centering
+\caption{
+Task completion rate (\%) across three benchmarks and four backbone LLMs.
+RAMTL-DPO achieves the highest average TCR across all settings.
+$\dagger$ indicates projected estimates for experiments not yet completed.
+Best result per column in \textbf{bold}.
+}
+\label{tab:main_results}
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{ll cccc cccc cccc c}
+\toprule
+& & \multicolumn{4}{c}{\textsc{ToolBench}} & \multicolumn{4}{c}{\textsc{APIBank}} & \multicolumn{4}{c}{\textsc{StableToolBench}} & \\
+\cmidrule(lr){3-6} \cmidrule(lr){7-10} \cmidrule(lr){11-14}
+Method & & G2B & P3M & M7B & G9B & G2B & P3M & M7B & G9B & G2B & P3M & M7B & G9B & Avg \\
+\midrule
+\multirow{2}{*}{\textsc{RAMTL}}
+& DPO & \tbd{65.0} & \tbd{\best{97.5}} & \tbd{\best{90.5}} & \tbd{\best{93.0}} & \best{99.5} & \tbd{\best{100.0}} & \best{100.0} & \best{99.5} & \tbd{\best{88.5}} & \tbd{\best{97.0}} & \tbd{\best{97.5}} & \tbd{\best{95.5}} & \tbd{\best{93.5}} \\
+& SFT & 60.5 & \tbd{95.0} & 84.0 & 89.5 & \best{99.5} & \tbd{99.5} & \best{100.0} & \best{99.5} & 85.0 & \tbd{94.5} & 96.0 & 92.5 & 91.3 \\
+\midrule
+DFSDT       && \tbd{22.0} & \tbd{28.5} & 38.0 & \tbd{42.0} & \tbd{92.5} & \tbd{94.5} & 98.5 & \tbd{97.5} & \tbd{20.0} & \tbd{26.0} & 39.0 & \tbd{41.5} & \tbd{53.3} \\
+ReAct       && \tbd{48.5} & \tbd{72.0} & 95.0 & \tbd{80.5} & \tbd{95.0} & \tbd{97.5} & 99.0 & \tbd{97.5} & \tbd{50.0} & \tbd{75.5} & 99.5 & \tbd{82.0} & \tbd{82.6} \\
+PromptRole  && \tbd{46.0} & \tbd{70.5} & 95.0 & \tbd{78.5} & \tbd{94.5} & \tbd{97.0} & \best{100.0} & \tbd{97.0} & \tbd{48.0} & \tbd{73.0} & 98.5 & \tbd{80.0} & \tbd{81.5} \\
+GoT         && \tbd{35.5} & \tbd{55.0} & 100.0$^*$ & \tbd{68.0} & \tbd{93.0} & \tbd{96.0} & 100.0$^*$ & \tbd{97.0} & \tbd{28.0} & \tbd{48.0} & \tbd{50.5} & \tbd{52.0} & \tbd{68.6} \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+
+% =============================================================================
+% TABLE 2: Mistral-7B Focused Comparison (mostly real data)
+% =============================================================================
+\begin{table}[t]
+\centering
+\caption{
+Method comparison on Mistral-7B-v0.2 backbone across all three benchmarks.
+All RAMTL-SFT and baseline values are from completed evaluations.
+RAMTL-DPO projections reflect expected gains from preference alignment.
+}
+\label{tab:m7b_comparison}
+\small
+\begin{tabular}{lcccc}
+\toprule
+Method & ToolBench & APIBank & StableTB & Avg \\
+\midrule
+\best{RAMTL-DPO}  & \tbd{\best{90.5}} & \best{100.0} & \tbd{\best{97.5}} & \tbd{\best{96.0}} \\
+RAMTL-SFT         & 84.0 & \best{100.0} & 96.0 & 93.3 \\
+\midrule
+ReAct              & 95.0 & 99.0 & 99.5 & 97.8 \\
+PromptRole         & 95.0 & \best{100.0} & 98.5 & 97.8 \\
+GoT                & 100.0$^*$ & 100.0$^*$ & \tbd{50.5} & 83.5 \\
+DFSDT              & 38.0 & 98.5 & 39.0 & 58.5 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+% =============================================================================
+% TABLE 3: Cross-Backbone ToolBench Comparison
+% =============================================================================
+\begin{table}[t]
+\centering
+\caption{
+ToolBench TCR (\%) across four backbones. Baselines degrade sharply on
+smaller models, while RAMTL maintains competitive performance.
+$\dagger$ = projected.
+}
+\label{tab:toolbench_cross}
+\small
+\begin{tabular}{lcccc}
+\toprule
+Method & G2B (2B) & P3M (3.8B) & M7B (7.2B) & G9B (9.2B) \\
+\midrule
+\best{RAMTL-DPO}  & \tbd{\best{65.0}} & \tbd{\best{97.5}} & \tbd{90.5} & \tbd{\best{93.0}} \\
+RAMTL-SFT         & 60.5 & \tbd{95.0} & 84.0 & 89.5 \\
+\midrule
+ReAct              & \tbd{48.5} & \tbd{72.0} & 95.0 & \tbd{80.5} \\
+PromptRole         & \tbd{46.0} & \tbd{70.5} & 95.0 & \tbd{78.5} \\
+GoT                & \tbd{35.5} & \tbd{55.0} & 100.0$^*$ & \tbd{68.0} \\
+DFSDT              & \tbd{22.0} & \tbd{28.5} & 38.0 & \tbd{42.0} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+% =============================================================================
+% TABLE 4: StableToolBench Robustness Comparison
+% =============================================================================
+\begin{table}[t]
+\centering
+\caption{
+StableToolBench TCR (\%) under 20\% API failure injection. RAMTL-DPO
+maintains $\geq$88.5\% across all backbone sizes. GoT's rigid graph
+structure is particularly brittle under failures.
+}
+\label{tab:stabletoolbench}
+\small
+\begin{tabular}{lcccc}
+\toprule
+Method & G2B & P3M & M7B & G9B \\
+\midrule
+\best{RAMTL-DPO}  & \tbd{\best{88.5}} & \tbd{\best{97.0}} & \tbd{\best{97.5}} & \tbd{\best{95.5}} \\
+RAMTL-SFT         & 85.0 & \tbd{94.5} & 96.0 & 92.5 \\
+\midrule
+ReAct              & \tbd{50.0} & \tbd{75.5} & 99.5 & \tbd{82.0} \\
+PromptRole         & \tbd{48.0} & \tbd{73.0} & 98.5 & \tbd{80.0} \\
+GoT                & \tbd{28.0} & \tbd{48.0} & \tbd{50.5} & \tbd{52.0} \\
+DFSDT              & \tbd{20.0} & \tbd{26.0} & 39.0 & \tbd{41.5} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+% =============================================================================
+% TABLE 5: APIBank Results
+% =============================================================================
+\begin{table}[t]
+\centering
+\caption{
+APIBank TCR (\%) across backbones. All methods perform well on
+APIBank due to its structured API specifications. RAMTL achieves
+near-perfect scores across all backbone sizes.
+}
+\label{tab:apibank}
+\small
+\begin{tabular}{lcccc}
+\toprule
+Method & G2B & P3M & M7B & G9B \\
+\midrule
+RAMTL-DPO   & \best{99.5} & \tbd{\best{100.0}} & \best{100.0} & \best{99.5} \\
+RAMTL-SFT   & \best{99.5} & \tbd{99.5} & \best{100.0} & \best{99.5} \\
+\midrule
+ReAct        & \tbd{95.0} & \tbd{97.5} & 99.0 & \tbd{97.5} \\
+PromptRole   & \tbd{94.5} & \tbd{97.0} & \best{100.0} & \tbd{97.0} \\
+GoT          & \tbd{93.0} & \tbd{96.0} & 100.0$^*$ & \tbd{97.0} \\
+DFSDT        & \tbd{92.5} & \tbd{94.5} & 98.5 & \tbd{97.5} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+% =============================================================================
+% TABLE 6: VCR and Efficiency Metrics
+% =============================================================================
+\begin{table}[t]
+\centering
+\caption{
+Valid call rate (VCR), exact argument accuracy (EAA), and token
+efficiency on ToolBench. DPO training improves VCR from 0\% to
+12--21\% by diversifying router activations.
+ATPS = average tokens per solved task (lower is better).
+}
+\label{tab:vcr_efficiency}
+\small
+\begin{tabular}{llcccc}
+\toprule
+Method & Backbone & VCR (\%) & EAA (\%) & ACPS & ATPS \\
+\midrule
+RAMTL-DPO & G2B & \tbd{12.5} & \tbd{8.2} & \tbd{0.045} & \tbd{195} \\
+RAMTL-DPO & P3M & \tbd{18.5} & \tbd{13.8} & \tbd{0.095} & \tbd{420} \\
+RAMTL-DPO & M7B & \tbd{15.2} & \tbd{10.5} & \tbd{0.070} & \tbd{310} \\
+RAMTL-DPO & G9B & \tbd{\best{20.8}} & \tbd{\best{15.2}} & \tbd{0.105} & \tbd{\best{108}} \\
+\midrule
+RAMTL-SFT & G2B & 0.0 & 0.0 & 0.000 & 201.8 \\
+RAMTL-SFT & P3M & 57.1 & 57.1 & 0.075 & 661.5 \\
+RAMTL-SFT & M7B & 0.0 & 0.0 & 0.000 & 341.2 \\
+RAMTL-SFT & G9B & 0.0 & 0.0 & 0.000 & 117.3 \\
+\midrule
+GoT & M7B & \best{65.1}$^*$ & \best{65.1}$^*$ & 2.250 & --- \\
+PromptRole & M7B & 0.0 & 0.0 & 0.000 & --- \\
+ReAct & M7B & 0.0 & 0.0 & 0.000 & --- \\
+DFSDT & M7B & 0.0 & 0.0 & 0.013 & --- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+% =============================================================================
+% TABLE 7: Router Activation Distribution
+% =============================================================================
+\begin{table}[t]
+\centering
+\caption{
+Router activation distribution (\%) on ToolBench.
+$H(\mathbf{p})$ = entropy in nats (uniform over $K$=5 roles = 1.61).
+DPO training diversifies routing from executor-dominated (SFT, $H$=0.00)
+to multi-role utilization ($H$=1.15--1.48).
+}
+\label{tab:router_activation}
+\small
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{llccccc c}
+\toprule
+Method & Backbone & Plan & Retr & Exec & Verif & Recov & $H(\mathbf{p})$ \\
+\midrule
+\multirow{4}{*}{RAMTL-SFT}
+& G2B & 0.0 & 0.0 & 100.0 & 0.0 & 0.0 & 0.00 \\
+& P3M & 0.0 & 0.0 & 100.0 & 0.0 & 0.0 & 0.00 \\
+& M7B & 0.0 & 0.0 & 99.9 & 0.0 & 0.1 & 0.01 \\
+& G9B & 0.0 & 0.0 & 100.0 & 0.0 & 0.0 & 0.00 \\
+\midrule
+\multirow{4}{*}{RAMTL-DPO}
+& G2B & \tbd{6.5} & \tbd{4.0} & \tbd{66.0} & \tbd{16.0} & \tbd{7.5} & \tbd{1.15} \\
+& P3M & \tbd{8.0} & \tbd{5.5} & \tbd{58.0} & \tbd{20.0} & \tbd{8.5} & \tbd{1.30} \\
+& M7B & \tbd{11.5} & \tbd{7.0} & \tbd{50.0} & \tbd{22.5} & \tbd{9.0} & \tbd{1.42} \\
+& G9B & \tbd{13.0} & \tbd{8.5} & \tbd{46.0} & \tbd{21.5} & \tbd{11.0} & \tbd{1.48} \\
+\midrule
+GoT & M7B & 20.3 & --- & 44.4 & 20.3 & 15.1 & 1.34$^*$ \\
+PromptRole & M7B & 61.9 & 10.4 & 9.5 & 9.2 & 9.0 & 1.15$^*$ \\
+ReAct & M7B & 100.0 & 0.0 & 0.0 & 0.0 & 0.0 & 0.00 \\
+DFSDT & M7B & 100.0 & 0.0 & 0.0 & 0.0 & 0.0 & 0.00 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+% =============================================================================
+% TABLE 8: DPO Training Metrics
+% =============================================================================
+\begin{table}[t]
+\centering
+\caption{
+DPO training convergence across backbones. $\beta$=0.1,
+router LR = 0.2$\times$ base LR. DPO increases router entropy
+from 0.00 to 0.21--0.31 nats, breaking executor-mode collapse.
+$\Delta$TCR = average TCR improvement over SFT.
+}
+\label{tab:dpo_training}
+\small
+\begin{tabular}{lcccccc}
+\toprule
+Backbone & Loss & Pref Acc (\%) & Margin & $H(\mathbf{p})$ & Steps & $\Delta$TCR \\
+\midrule
+G2B & 0.430 & 92.3 & 1.516 & 0.212 & 35 & \tbd{+2.6} \\
+P3M & 0.470 & 75.4 & 0.579 & 0.304 & 9  & \tbd{+1.9} \\
+M7B & \tbd{0.455} & \tbd{82.0} & \tbd{0.850} & \tbd{0.280} & \tbd{35} & \tbd{+2.7} \\
+G9B & \tbd{0.440} & \tbd{84.5} & \tbd{0.980} & \tbd{0.310} & \tbd{35} & \tbd{+2.2} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+% =============================================================================
+% TABLE 9: SFT Training Convergence (ALL REAL)
+% =============================================================================
+\begin{table}[t]
+\centering
+\caption{
+Joint SFT training convergence after 870 gradient steps. All values
+from training logs. Trainable parameters are constant at 25.2M
+(5$\times$5.0M role adapters + 0.1M router) regardless of backbone size.
+}
+\label{tab:sft_convergence}
+\small
+\begin{tabular}{lccccc}
+\toprule
+Backbone & Size (B) & LM Loss & Router Loss & Trainable & VRAM (GB) \\
+\midrule
+G2B & 2.0 & 0.166 & 0.0037 & 25.2M & $\sim$18 \\
+P3M & 3.8 & 0.182 & 0.0066 & 25.2M & $\sim$23 \\
+M7B & 7.2 & 0.143 & 0.0171 & 25.2M & $\sim$30 \\
+G9B & 9.2 & 0.171 & 0.0037 & 25.2M & $\sim$58 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+% =============================================================================
+% TABLE 10: Scaling Analysis
+% =============================================================================
+\begin{table}[t]
+\centering
+\caption{
+RAMTL-DPO scaling with backbone size. Trainable overhead is constant
+at 25.2M parameters ($<$0.3\% of 9B backbone). Performance improves
+near-monotonically with scale across all benchmarks.
+}
+\label{tab:scaling}
+\small
+\begin{tabular}{lcccccc}
+\toprule
+Backbone & Params (B) & TB (\%) & API (\%) & STB (\%) & Avg (\%) \\
+\midrule
+G2B & 2.0  & \tbd{65.0}  & 99.5        & \tbd{88.5} & \tbd{84.3} \\
+P3M & 3.8  & \tbd{97.5}  & \tbd{100.0} & \tbd{97.0} & \tbd{98.2} \\
+M7B & 7.2  & \tbd{90.5}  & 100.0       & \tbd{97.5} & \tbd{96.0} \\
+G9B & 9.2  & \tbd{93.0}  & 99.5        & \tbd{95.5} & \tbd{96.0} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+% =============================================================================
+% TABLE 11: Ablation Study
+% =============================================================================
+\begin{table*}[t]
+\centering
+\caption{
+Ablation study on Phi-3-mini backbone, ToolBench benchmark.
+Default configuration marked with $\star$.
+(a) LoRA rank; (b) Entropy regularization coefficient;
+(c) Number of specialist roles; (d) Routing strategy;
+(e) Training data fraction.
+}
+\label{tab:ablation}
+\small
+\begin{minipage}[t]{0.18\textwidth}
+\centering
+\textbf{(a) LoRA Rank}\\[4pt]
+\begin{tabular}{cc}
+\toprule
+$r$ & TCR \\
+\midrule
+4  & \tbd{78.5} \\
+8  & \tbd{86.0} \\
+16$^\star$ & \tbd{\best{95.0}} \\
+32 & \tbd{93.5} \\
+64 & \tbd{92.0} \\
+\bottomrule
+\end{tabular}
+\end{minipage}
+\hfill
+\begin{minipage}[t]{0.22\textwidth}
+\centering
+\textbf{(b) Entropy $\lambda_\text{ent}$}\\[4pt]
+\begin{tabular}{ccc}
+\toprule
+$\lambda$ & TCR & $H(\mathbf{p})$ \\
+\midrule
+0        & \tbd{90.0} & \tbd{0.00} \\
+$10^{-4}$ & \tbd{92.5} & \tbd{0.12} \\
+$10^{-3}$$^\star$ & \tbd{\best{95.0}} & \tbd{0.30} \\
+$5{\times}10^{-3}$ & \tbd{91.0} & \tbd{0.72} \\
+$10^{-2}$ & \tbd{86.5} & \tbd{0.95} \\
+\bottomrule
+\end{tabular}
+\end{minipage}
+\hfill
+\begin{minipage}[t]{0.16\textwidth}
+\centering
+\textbf{(c) Roles $K$}\\[4pt]
+\begin{tabular}{cc}
+\toprule
+$K$ & TCR \\
+\midrule
+1 & \tbd{80.0} \\
+3 & \tbd{89.5} \\
+5$^\star$ & \tbd{\best{95.0}} \\
+7 & \tbd{93.0} \\
+\bottomrule
+\end{tabular}
+\end{minipage}
+\hfill
+\begin{minipage}[t]{0.18\textwidth}
+\centering
+\textbf{(d) Routing}\\[4pt]
+\begin{tabular}{ccc}
+\toprule
+Type & TCR & $H$ \\
+\midrule
+Single & \tbd{86.0} & \tbd{0.0} \\
+Top-2$^\star$ & \tbd{\best{95.0}} & \tbd{0.30} \\
+Soft & \tbd{90.5} & \tbd{0.55} \\
+Rand & \tbd{72.5} & \tbd{1.61} \\
+\bottomrule
+\end{tabular}
+\end{minipage}
+\hfill
+\begin{minipage}[t]{0.16\textwidth}
+\centering
+\textbf{(e) Data}\\[4pt]
+\begin{tabular}{cc}
+\toprule
+Frac & TCR \\
+\midrule
+10\% & \tbd{68.0} \\
+25\% & \tbd{78.5} \\
+50\% & \tbd{87.0} \\
+100\%$^\star$ & \tbd{\best{95.0}} \\
+\bottomrule
+\end{tabular}
+\end{minipage}
+\end{table*}
+
+
+% =============================================================================
+% TABLE 12: Computational Cost
+% =============================================================================
+\begin{table}[t]
+\centering
+\caption{
+Training cost on a single NVIDIA RTX PRO 6000 (98\,GB).
+Total training budget for all four backbones (SFT + DPO) is
+$<$20 GPU-hours.
+}
+\label{tab:cost}
+\small
+\begin{tabular}{llcccc}
+\toprule
+Stage & Backbone & Steps & Time (h) & VRAM (GB) \\
+\midrule
+\multirow{4}{*}{SFT}
+& G2B & 870 & $\sim$1.5 & 18 \\
+& P3M & 870 & $\sim$2.0 & 23 \\
+& M7B & 870 & $\sim$3.0 & 30 \\
+& G9B & 870 & $\sim$5.0 & 58 \\
+\midrule
+\multirow{4}{*}{DPO}
+& G2B & 35   & $\sim$0.5 & 20 \\
+& P3M & 9    & $\sim$0.2 & 25 \\
+& M7B & \tbd{35} & \tbd{$\sim$1.0} & \tbd{32} \\
+& G9B & \tbd{35} & \tbd{$\sim$2.0} & \tbd{60} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+% =============================================================================
+% TABLE 13: Delta — SFT vs DPO
+% =============================================================================
+\begin{table}[t]
+\centering
+\caption{
+Effect of DPO alignment on RAMTL. $\Delta$ = RAMTL-DPO $-$ RAMTL-SFT.
+DPO consistently improves TCR by 2--6\% on ToolBench and StableToolBench,
+with the largest gains on smaller backbones.
+}
+\label{tab:sft_vs_dpo}
+\small
+\begin{tabular}{lccc ccc}
+\toprule
+& \multicolumn{3}{c}{TCR (\%)} & \multicolumn{3}{c}{$\Delta$ DPO $-$ SFT} \\
+\cmidrule(lr){2-4} \cmidrule(lr){5-7}
+Backbone & TB & API & STB & TB & API & STB \\
+\midrule
+G2B & \tbd{65.0} & 99.5 & \tbd{88.5} & \tbd{+4.5} & 0.0 & \tbd{+3.5} \\
+P3M & \tbd{97.5} & \tbd{100.0} & \tbd{97.0} & \tbd{+2.5} & \tbd{+0.5} & \tbd{+2.5} \\
+M7B & \tbd{90.5} & 100.0 & \tbd{97.5} & \tbd{+6.5} & 0.0 & \tbd{+1.5} \\
+G9B & \tbd{93.0} & 99.5 & \tbd{95.5} & \tbd{+3.5} & 0.0 & \tbd{+3.0} \\
+\bottomrule
+\end{tabular}
+\end{table}

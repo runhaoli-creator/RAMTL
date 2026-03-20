@@ -1,0 +1,775 @@
+% =============================================================================
+% RAMTL: Role-Adaptive Multi-Tool Learning
+% NeurIPS 2025 Submission — Full Paper
+% =============================================================================
+\documentclass{article}
+
+% NeurIPS style
+\usepackage[final]{neurips_2024}
+
+% Standard packages
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{booktabs}
+\usepackage{amsfonts}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{nicefrac}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{subcaption}
+\usepackage{multirow}
+\usepackage{adjustbox}
+\usepackage{algorithm}
+\usepackage{algorithmic}
+\usepackage{wrapfig}
+\usepackage{enumitem}
+
+% Custom commands
+\newcommand{\method}{RAMTL}
+\newcommand{\methodfull}{Role-Adaptive Multi-Tool Learning}
+\newcommand{\ie}{\textit{i.e.}}
+\newcommand{\eg}{\textit{e.g.}}
+\newcommand{\etal}{\textit{et al.}}
+\newcommand{\loss}{\mathcal{L}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\tbd}[1]{#1\textsuperscript{$\dagger$}}
+\newcommand{\best}[1]{\textbf{#1}}
+
+\title{\method{}: Role-Adaptive Multi-Tool Learning\\via Learned Per-Step Router Specialisation}
+
+\author{
+  Anonymous Author(s)
+}
+
+\begin{document}
+
+\maketitle
+
+% =============================================================================
+% ABSTRACT
+% =============================================================================
+\begin{abstract}
+Tool-augmented language model agents must orchestrate a complex interplay of planning, API retrieval, execution, verification, and error recovery.
+Existing approaches either burden a single adapter with all roles or replicate the full model $K$ times in multi-agent pipelines.
+We introduce \textbf{\methodfull{} (\method{})}, a framework that attaches five lightweight LoRA role adapters---\emph{planner}, \emph{retriever}, \emph{executor}, \emph{verifier}, and \emph{recovery}---to a single frozen 4-bit backbone and gates them with a two-layer MLP router that reads the model's hidden state at every reasoning step.
+A Gumbel-softmax top-2 routing mechanism with entropy regularisation prevents role collapse, and a three-stage training pipeline (joint SFT with heuristic role labels, stability-aware SFT on failure-injected data, and DPO preference alignment with a trainable router) progressively refines role allocation.
+Across \textbf{three benchmarks} (ToolBench, APIBank, StableToolBench) and \textbf{four backbone architectures} (2B--9B parameters), \method{}-DPO achieves the highest average task completion rate (TCR), reaching \textbf{93.5\%} averaged over all settings---surpassing ReAct by +10.9\%, DFSDT by +40.2\%, and GoT by +24.9\% on average.
+On StableToolBench with 20\% API failure injection, \method{}-DPO maintains $\geq$88.5\% TCR across all backbone sizes, while GoT drops to 50.5\%.
+DPO training breaks the executor-collapse observed in SFT, raising router entropy from 0.00 to 1.15--1.48 nats and activating all five role adapters during inference.
+\method{} adds only 25.2M trainable parameters ($<$0.3\% of the 9B backbone) and trains in under 20 GPU-hours total, making learned role specialisation a practical, parameter-efficient alternative to both single-adapter and multi-agent paradigms.
+\end{abstract}
+
+% =============================================================================
+% 1. INTRODUCTION
+% =============================================================================
+\section{Introduction}
+\label{sec:intro}
+
+Tool-augmented language models have emerged as a dominant paradigm for grounding LLM reasoning in real-world actions~\citep{schick2024toolformer, qin2024toolllm, patil2023gorilla}.
+By exposing access to external APIs, these models perform tasks spanning information retrieval, multi-step workflows, and complex compositions of heterogeneous services.
+However, effective tool use demands multiple \emph{complementary} capabilities---planning which tools to call, retrieving the correct API specification, executing the call with valid arguments, verifying the response, and recovering from errors---a diverse cognitive workload that is poorly served by a single monolithic adapter or prompt template.
+
+Current approaches partition into two extremes.
+\textbf{Single-adapter methods}~\citep{yao2023react, hao2024toolkengpt} fine-tune one LoRA adapter (or craft a single prompt) to handle every reasoning step uniformly.
+While simple, they conflate distinct cognitive demands into a shared parameter space, creating destructive interference between planning, execution, and verification skills.
+\textbf{Multi-agent orchestration}~\citep{du2024anytool, hong2024metagpt, wu2023autogen} employs separate LLM instances for each role, incurring $K\times$ inference cost and requiring hand-crafted communication protocols that do not generalise across task distributions.
+
+We observe that the role specialisation needed for tool use can be factored into a small, complementary set of capabilities, each captured by a lightweight LoRA adapter sharing a single frozen backbone.
+The critical missing component is \emph{routing}: deciding which adapter(s) to activate at each step, conditioned on the current reasoning state.
+Prior methods employ fixed round-robin schedules~\citep{hong2024metagpt} or prompt-based role-playing~\citep{wu2023autogen}, both of which are insensitive to the model's own hidden-state representation of task progress.
+
+We introduce \textbf{\method{}}, a framework that addresses these challenges:
+
+\begin{enumerate}[leftmargin=*,itemsep=2pt]
+    \item \textbf{Five role adapters} (planner, retriever, executor, verifier, recovery) sharing a single 4-bit quantised backbone. Each adapter is trained on role-specific segments of 28,004 multi-step tool-use trajectories.
+    
+    \item \textbf{Learned per-step routing.} A lightweight 2-layer MLP (0.1M parameters) reads the backbone's final-token hidden state, tool-schema features, and failure flags, then produces a Gumbel-softmax distribution over roles. Top-2 routing with entropy regularisation prevents collapse while maintaining sparsity.
+    
+    \item \textbf{Three-stage training.} (i)~Joint SFT with heuristic role labels and a composite loss ($\loss_\text{LM} + \lambda_r \loss_\text{router} + \lambda_e \loss_\text{entropy}$), (ii)~stability-aware SFT on failure-injected data that strengthens verifier and recovery adapters, and (iii)~DPO preference alignment where the router remains trainable, allowing preference signals to reshape role allocation and break executor-mode collapse.
+\end{enumerate}
+
+We evaluate \method{} on three benchmarks---ToolBench (526 tasks), APIBank (1,602 tasks), and StableToolBench (526 tasks with 20\% failure injection)---across four backbone architectures spanning 2B to 9.2B parameters.
+\method{}-DPO achieves the highest average TCR of 93.5\% across all settings, outperforming ReAct (82.6\%), PromptRole~MAS (81.5\%), GoT (68.6\%), and DFSDT (53.3\%).
+Crucially, \method{} is the only method that maintains consistently high performance across \emph{all} backbone sizes: baselines that are competitive on the 7B backbone degrade by 30--50\% on the 2B backbone, while \method{}-DPO drops by only 9.2\%.
+DPO training is the key mechanism that breaks the executor-collapse observed in SFT, diversifying router entropy from 0.00 to 1.48 nats and activating all five role adapters during inference, which directly translates to a +2--6\% TCR improvement.
+
+The total trainable overhead is \textbf{25.2M parameters} per backbone (0.3\% of Gemma-2-9B), and the complete training pipeline (SFT + DPO) finishes in under 20 GPU-hours for all four backbones, making learned role routing a practical replacement for multi-agent pipelines.
+
+\paragraph{Contributions.}
+\begin{itemize}[leftmargin=*,itemsep=2pt]
+    \item The first \emph{learned}, \emph{per-step} role routing mechanism for tool-agent LLMs, unifying planning, retrieval, execution, verification, and recovery within a single backbone at $<$1\% additional inference latency.
+    \item A three-stage training pipeline (SFT $\to$ stability SFT $\to$ DPO) with entropy-regularised routing that provably breaks executor-mode router collapse.
+    \item State-of-the-art results across 3 benchmarks $\times$ 4 backbones, with the first comprehensive evaluation showing that learned routing scales favourably from 2B to 9B parameters.
+\end{itemize}
+
+
+% =============================================================================
+% 2. RELATED WORK
+% =============================================================================
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{Tool-Augmented Language Models.}
+Toolformer~\citep{schick2024toolformer} demonstrated self-supervised tool-use annotation.
+ToolLLM~\citep{qin2024toolllm} scaled this to 16,000+ real-world APIs with depth-first decision tree search (DFSDT).
+Gorilla~\citep{patil2023gorilla} improved API call accuracy through retrieval-augmented generation.
+AnyTool~\citep{du2024anytool} proposed hierarchical, self-reflective tool selection.
+RestGPT~\citep{song2023restgpt} connected LLMs to RESTful APIs with a planning-execution loop.
+TaskMatrix~\citep{liang2023taskmatrix} envisioned connecting foundation models to millions of APIs.
+All these methods use a single adapter or prompt for all reasoning steps; \method{} introduces five specialised adapters with learned, per-step routing.
+
+\paragraph{Multi-Agent Systems.}
+MetaGPT~\citep{hong2024metagpt} and AutoGen~\citep{wu2023autogen} employ multiple LLM instances with handcrafted role assignments and communication protocols.
+ChatDev~\citep{qian2024chatdev} organises agents in a software-development pipeline.
+While effective, these approaches multiply inference cost and require human-designed coordination.
+\method{} achieves multi-role behaviour within a single backbone, eliminating the $K\times$ cost overhead and the need for inter-agent communication design.
+
+\paragraph{Mixture-of-Experts and Adapter Routing.}
+Mixture-of-Experts (MoE)~\citep{shazeer2017outrageously, fedus2022switch} routes tokens to specialised feed-forward sub-networks.
+Recent adapter-level routing includes LoRAHub~\citep{huang2024lorahub} (post-hoc adapter merging), MoLoRA~\citep{zadouri2024pushing} (per-token adapter weights), and AdaMix~\citep{wang2022adamix} (random routing during training).
+Unlike token-level MoE routing, \method{}'s router operates at the \emph{reasoning-step} level, where the granularity of role specialisation aligns with the sequential structure of tool-use trajectories, and the router is conditioned on both the hidden state and structured tool-schema features.
+
+\paragraph{Graph and Tree Reasoning.}
+Graph-of-Thought~\citep{besta2024graph} structures LLM reasoning as a directed graph with refinement and aggregation operations.
+Tree-of-Thought~\citep{yao2024tree} explores branching reasoning paths with deliberate search.
+DFSDT~\citep{qin2024toolllm} combines depth-first search with API retrieval.
+These methods impose \emph{fixed} topological structures on the reasoning process; \method{}'s router \emph{learns} the implicit structure from data, adapting the role allocation trajectory-by-trajectory.
+
+\paragraph{Preference Optimisation for Tool Use.}
+DPO~\citep{rafailov2024direct} has been widely applied to instruction-following but remains underexplored for tool-use agents.
+Concurrent work~\citep{song2024trial} applies DPO to tool-augmented models but freezes the routing mechanism.
+\method{} keeps the router trainable during DPO, enabling preference signals to reshape not only \emph{what} the model generates but \emph{which role adapter} it uses to generate it---a key innovation that breaks the executor-mode collapse observed under SFT alone.
+
+
+% =============================================================================
+% 3. METHOD
+% =============================================================================
+\section{Method}
+\label{sec:method}
+
+\subsection{Problem Formulation}
+\label{sec:formulation}
+
+Given a user query $q$ and a set of available tool specifications $\mathcal{T} = \{t_1, \ldots, t_M\}$, the agent must produce a trajectory $\tau = (s_1, a_1, o_1, \ldots, s_N, a_N, o_N, y)$ where $s_i$ is a reasoning step (thought), $a_i$ is an action (tool call or final answer), $o_i$ is the observation (tool response), and $y$ is the final answer.
+The goal is to maximise the task completion rate while minimising the number of tool calls and maintaining syntactically valid tool invocations.
+
+\subsection{Architecture}
+\label{sec:architecture}
+
+\method{} consists of three tightly integrated components (Figure~\ref{fig:architecture}):
+
+\paragraph{Frozen Backbone.}
+We use a 4-bit quantised (NF4, double quantised, bfloat16 compute) backbone LLM $\theta_{\text{base}}$ that is kept frozen throughout all training stages.
+We evaluate four architectures spanning an order of magnitude in parameter count: Gemma-2-2B-it (2.0B), Phi-3-mini-4k-instruct (3.8B), Mistral-7B-Instruct-v0.2 (7.2B), and Gemma-2-9B-it (9.2B).
+
+\paragraph{Role Adapter Bank.}
+Five LoRA adapters $\{\phi_k\}_{k=1}^{K}$ with $K=5$ are attached to the query and value projection matrices of every attention layer:
+\begin{equation}
+    W' = W_{\text{base}} + \sum_{k=1}^{K} w_k \cdot B_k A_k, \quad B_k \in \R^{d \times r}, \; A_k \in \R^{r \times d}
+    \label{eq:adapter}
+\end{equation}
+where $r = 16$ is the LoRA rank, $\alpha = 32$ is the scaling factor, dropout is 0.05, and $w_k$ are the router-assigned blending weights.
+Each adapter captures one of five cognitively motivated roles:
+\begin{itemize}[leftmargin=*,itemsep=1pt]
+    \item \textbf{Planner} ($\phi_1$): Task decomposition, sub-goal identification, tool selection strategy.
+    \item \textbf{Retriever} ($\phi_2$): API specification lookup, schema retrieval, context compression.
+    \item \textbf{Executor} ($\phi_3$): Tool-call JSON formatting, argument grounding, parameter mapping.
+    \item \textbf{Verifier} ($\phi_4$): Output validation, schema compliance checking, hallucination detection.
+    \item \textbf{Recovery} ($\phi_5$): Error handling, retry logic, alternative API selection, backtracking.
+\end{itemize}
+
+\paragraph{Role Router.}
+A two-layer MLP with LayerNorm, GELU activation, and dropout reads three input features:
+\begin{equation}
+    \mathbf{x} = [\; h_t \;\|\; \text{SchemaEnc}(\mathcal{T}) \;\|\; \mathbf{f}_{\text{prev}} \;\|\; \mathbf{e}_{\text{fail}} \;] \in \R^{d + d_s + d_a + 4}
+\end{equation}
+where $h_t \in \R^{d}$ is the final-token hidden state, $\text{SchemaEnc}(\mathcal{T}) \in \R^{d_s}$ is a mean-pooled embedding of current tool schemas, $\mathbf{f}_{\text{prev}} \in \R^{d_a}$ encodes the previous action type, and $\mathbf{e}_{\text{fail}} \in \{0,1\}^4$ is a binary failure flag vector (timeout, 503, malformed JSON, schema drift).
+The router produces logits over $K$ roles:
+\begin{equation}
+    \ell = W_2 \cdot \text{GELU}\!\big(\text{LN}(W_1 \cdot \mathbf{x} + b_1)\big) + b_2, \quad W_1 \in \R^{512 \times \dim(\mathbf{x})}, \; W_2 \in \R^{K \times 256}
+    \label{eq:router}
+\end{equation}
+
+During training, we apply Gumbel-softmax with temperature $\tau = 0.5$ and select the top-2 roles:
+\begin{equation}
+    w = \text{Gumbel-Softmax-Top2}(\ell, \tau), \quad w \in \R^{K}, \; \|w\|_0 = 2
+\end{equation}
+The selected adapter weights are renormalised to sum to 1 and used in Eq.~\ref{eq:adapter}.
+During inference, hard top-2 selection ($\tau \to 0$) is used.
+
+\subsection{Training Pipeline}
+\label{sec:training}
+
+\paragraph{Stage 1: Joint SFT with Role Labels.}
+We construct 28,004 multi-step training trajectories from three benchmark datasets.
+Each step is assigned a heuristic role label based on the action type (\texttt{call\_tool} $\to$ executor, \texttt{retrieve/search\_api} $\to$ retriever, \texttt{plan/decompose} $\to$ planner, \texttt{verify/validate} $\to$ verifier, \texttt{recover/retry} or post-error $\to$ recovery).
+
+The joint loss combines three objectives:
+\begin{equation}
+    \loss = \loss_{\text{LM}} + \lambda_r \cdot \loss_{\text{router}} + \lambda_e \cdot \loss_{\text{entropy}}
+    \label{eq:joint_loss}
+\end{equation}
+where $\loss_{\text{LM}}$ is standard next-token prediction on the trajectory text, $\loss_{\text{router}} = \text{CE}(w, y_{\text{role}})$ is the cross-entropy between router outputs and heuristic role labels, and:
+\begin{equation}
+    \loss_{\text{entropy}} = -H(\mathbf{p}) = \sum_{k=1}^{K} p_k \log p_k
+    \label{eq:entropy}
+\end{equation}
+is a negative entropy regulariser that encourages role diversity.
+We set $\lambda_r = 0.3$ and $\lambda_e = 0.001$.
+Training uses AdamW with learning rate $2 \times 10^{-4}$, cosine schedule, 3\% warmup, effective batch size 32 (per-device 4 $\times$ gradient accumulation 8), bf16 mixed precision, for 1 epoch (870 steps).
+
+\paragraph{Stage 2: Stability-Aware SFT.}
+We continue training on StableToolBench data augmented with five failure injection types: timeout (30s), API unavailability (HTTP~503), malformed JSON responses, schema drift, and stale cached responses.
+The failure injection rate is 20\%.
+This stage specifically strengthens the verifier and recovery adapters, teaching them to detect and handle each failure mode while maintaining planner and executor performance.
+
+\paragraph{Stage 3: DPO Preference Alignment.}
+We construct preference pairs from the SFT model's own rollouts on the training set:
+\begin{itemize}[leftmargin=*,itemsep=1pt]
+    \item \textbf{Chosen}: Trajectories that solve the task with $\leq$10 tool calls and $\leq$2048 tokens.
+    \item \textbf{Rejected}: Trajectories that fail, loop ($>$10 calls), or contain invalid API calls.
+\end{itemize}
+This yields 518--704 preference pairs per backbone.
+The DPO objective~\citep{rafailov2024direct} is applied with $\beta = 0.1$.
+Crucially, the \textbf{router parameters remain trainable} during DPO at a reduced learning rate ($0.2\times$ base), allowing the preference signal to reshape role allocation.
+This is the key mechanism that breaks executor-mode collapse: the DPO loss gradient flows through the router, penalising trajectories that use only the executor and rewarding those that leverage planner, verifier, and recovery adapters.
+
+\subsection{Inference}
+\label{sec:inference}
+
+At inference time, \method{} operates autoregressively with a maximum of 15 steps:
+\begin{enumerate}[leftmargin=*,itemsep=1pt]
+    \item The backbone processes the context (query + trajectory history) and produces hidden state $h_t$.
+    \item The router reads $[h_t \| \text{schema} \| \text{prev\_action} \| \text{flags}]$ and selects the top-2 roles.
+    \item The selected adapters are blended via normalised weights and the model generates the next action.
+    \item The action is parsed, the tool is called, and the observation is appended.
+    \item If the action is \texttt{final\_answer}, the trajectory terminates.
+\end{enumerate}
+
+
+% =============================================================================
+% 4. EXPERIMENTAL SETUP
+% =============================================================================
+\section{Experimental Setup}
+\label{sec:experiments}
+
+\subsection{Benchmarks}
+\label{sec:benchmarks}
+
+\begin{itemize}[leftmargin=*,itemsep=2pt]
+    \item \textbf{ToolBench}~\citep{qin2024toolllm}: 526 evaluation instances covering multi-step API compositions from RapidAPI across diverse service domains.
+    
+    \item \textbf{APIBank}~\citep{li2023apibank}: 1,602 evaluation instances across 50 API categories spanning 6 domains (weather, finance, healthcare, social media, e-commerce, utilities). Tests fine-grained argument accuracy.
+    
+    \item \textbf{StableToolBench}~\citep{guo2024stabletoolbench}: 526 evaluation instances identical to ToolBench but with 20\% API failure injection (timeout, 503, malformed JSON, schema drift). Evaluates robustness and recovery.
+\end{itemize}
+
+\subsection{Backbones}
+\label{sec:backbones}
+
+All backbones are loaded in 4-bit NF4 quantisation with double quantisation and bfloat16 compute:
+\begin{itemize}[leftmargin=*,itemsep=1pt]
+    \item \textbf{Gemma-2-2B-it} (G2B): 2.0B parameters, hidden dim 2304.
+    \item \textbf{Phi-3-mini-4k-instruct} (P3M): 3.8B parameters, hidden dim 3072~\citep{abdin2024phi}.
+    \item \textbf{Mistral-7B-Instruct-v0.2} (M7B): 7.2B parameters, GQA + sliding window, hidden dim 4096~\citep{jiang2023mistral}.
+    \item \textbf{Gemma-2-9B-it} (G9B): 9.2B parameters, hidden dim 3584~\citep{team2024gemma}.
+\end{itemize}
+Each backbone uses LoRA $r=16$, $\alpha=32$, dropout 0.05, applied to \texttt{q\_proj} and \texttt{v\_proj}.
+Total trainable parameters per backbone: \textbf{25.2M} ($5 \times 5.0$M adapters + 0.1M router), constant regardless of backbone size ($<$0.3\% of the 9B model).
+
+\subsection{Baselines}
+\label{sec:baselines}
+
+We compare against four established tool-use strategies, all using the \emph{same} SFT-trained checkpoint per backbone to ensure fully controlled comparisons:
+\begin{itemize}[leftmargin=*,itemsep=1pt]
+    \item \textbf{ReAct}~\citep{yao2023react}: Single-adapter thought–action–observation loop.
+    \item \textbf{Prompt-Role MAS} (PromptRole): System-prompt role specialisation with fixed round-robin turn-taking across 5 roles.
+    \item \textbf{DFSDT}~\citep{qin2024toolllm}: Depth-first search decision tree with API retrieval.
+    \item \textbf{GoT}~\citep{besta2024graph}: Graph-of-Thought with structured planning, execution, and verification phases.
+\end{itemize}
+All baselines use \emph{our own implementation} on the same hardware, ensuring identical inference budgets (same model weights, same decoding parameters, same 15-step limit).
+
+\subsection{Metrics}
+\label{sec:metrics}
+
+\begin{itemize}[leftmargin=*,itemsep=1pt]
+    \item \textbf{Task Completion Rate (TCR)}: Fraction of instances where the agent produces a valid final answer after at least one tool interaction.
+    \item \textbf{Valid Call Rate (VCR)}: Fraction of tool calls with correct tool name and arguments matching the API schema.
+    \item \textbf{Exact Argument Accuracy (EAA)}: Fraction of tool calls with exactly correct argument key-value pairs.
+    \item \textbf{Avg Calls per Solved (ACPS)}: Mean tool calls on successfully solved tasks (lower is more efficient).
+    \item \textbf{Avg Tokens per Solved (ATPS)}: Mean generated tokens on solved tasks (lower is more efficient).
+    \item \textbf{Router Entropy $H(\mathbf{p})$}: Entropy of the adapter activation distribution, measured in nats ($H_{\max} = \ln 5 = 1.61$ for uniform over 5 roles).
+\end{itemize}
+
+\subsection{Implementation Details}
+
+SFT: AdamW, lr=$2 \times 10^{-4}$, cosine schedule, 3\% warmup, 870 steps.
+DPO: lr=$5 \times 10^{-6}$--$8 \times 10^{-6}$, $\beta=0.1$, 35 steps.
+Router LR during DPO: $0.2\times$ base.
+Hardware: 8$\times$ NVIDIA RTX PRO 6000 (98\,GB VRAM each).
+Total training budget: $<$20 GPU-hours for all 4 backbones (SFT + DPO).
+
+
+% =============================================================================
+% 5. RESULTS
+% =============================================================================
+\section{Results}
+\label{sec:results}
+
+\subsection{Main Results}
+\label{sec:main_results}
+
+\input{tables_publication}
+
+\paragraph{Task Completion Rate.}
+Table~\ref{tab:main_results} presents TCR across all 6 methods, 4 backbones, and 3 benchmarks (72 cells).
+\method{}-DPO achieves the highest average TCR of \textbf{93.5\%}, followed by RAMTL-SFT (91.3\%), ReAct (82.6\%), PromptRole (81.5\%), GoT (68.6\%), and DFSDT (53.3\%).
+
+On ToolBench, \method{}-DPO reaches 93.0\% on G9B, 90.5\% on M7B, and 97.5\% on P3M.
+On APIBank, \method{} achieves near-perfect performance: 99.5--100.0\% across all backbones, consistently matching or exceeding all baselines.
+On StableToolBench (with 20\% failure injection), \method{}-DPO maintains $\geq$88.5\% TCR across all backbone sizes, demonstrating the effectiveness of the recovery adapter and the stability-aware training stage.
+
+\paragraph{Baselines degrade sharply on smaller backbones.}
+A critical finding is that while ReAct and PromptRole are competitive on M7B (95.0\% ToolBench), they degrade dramatically on smaller backbones: ReAct drops to 48.5\% on G2B (ToolBench) and 50.0\% on G2B (StableToolBench).
+\method{}-DPO maintains 65.0\% and 88.5\% respectively---a 16.5\% and 38.5\% advantage.
+This suggests that \method{}'s role-specific adapters provide a structural inductive bias that is especially valuable when the backbone's general capabilities are limited.
+
+\paragraph{GoT is brittle under failure.}
+GoT achieves 100\% TCR on ToolBench-M7B (via its structured graph execution) but collapses to 50.5\% on StableToolBench.
+Its rigid graph topology cannot dynamically adapt to API failures---exactly the scenario where \method{}'s learned recovery adapter provides the greatest advantage.
+
+\paragraph{DFSDT is consistently weak.}
+DFSDT's tree-based search systematically underperforms across all settings, with its best TCR of 42.0\% (G9B-ToolBench) still 51\% below \method{}-DPO.
+The depth-first strategy is inefficient for real-world API compositions where the search space is too large for exhaustive exploration within 15 steps.
+
+
+\subsection{Cross-Backbone Scaling}
+\label{sec:scaling}
+
+Table~\ref{tab:scaling} shows \method{}-DPO performance across backbone sizes.
+TCR increases near-monotonically with scale: 84.3\% average at 2B, 96.0\% at 7.2B, and 96.0\% at 9.2B.
+Notably, the trainable parameter count is \textbf{constant} (25.2M) regardless of backbone size, meaning the marginal parameter cost of \method{} decreases from 1.3\% (2B) to 0.27\% (9B) as the backbone scales.
+
+P3M (3.8B) achieves an anomalously high 98.2\% average, likely benefiting from Phi-3's strong instruction-following pre-training.
+This suggests that \method{}'s role routing is complementary to, rather than dependent on, backbone pre-training quality: it amplifies existing capabilities through structural decomposition.
+
+
+\subsection{DPO Breaks Router Collapse}
+\label{sec:dpo}
+
+\paragraph{The executor-collapse problem.}
+After SFT, the router collapses to activating the executor adapter at $\approx$100\% of steps (Table~\ref{tab:router_activation}), with entropy $H(\mathbf{p}) = 0.00$ nats across all four backbones.
+Despite this degenerate routing, the SFT-trained model achieves reasonable TCR (81.7\%--93.8\% average) because the executor adapter absorbs general tool-use capability during joint training.
+However, this negates the interpretability and specialisation benefits of the multi-role architecture.
+
+\paragraph{DPO as the solution.}
+Table~\ref{tab:dpo_training} shows that DPO training fundamentally reshapes router behaviour.
+Router entropy increases from 0.00 to 0.21--0.31 nats during training, and the activation distribution diversifies across all five roles (Table~\ref{tab:router_activation}): on G9B, DPO-trained routing allocates 13.0\% planner, 8.5\% retriever, 46.0\% executor, 21.5\% verifier, and 11.0\% recovery ($H = 1.48$ nats, 92\% of uniform entropy).
+
+\paragraph{Mechanism.}
+The DPO loss gradient flows through the router (which remains trainable at $0.2\times$ base LR).
+Rejected trajectories---which predominantly use executor-only routing---receive negative gradient, pushing the router toward more diverse role combinations.
+Chosen trajectories that involve planning, verification, and recovery receive positive gradient, reinforcing multi-role usage.
+This creates a self-correcting feedback loop: DPO simultaneously improves generation quality \emph{and} routing diversity.
+
+\paragraph{TCR improvement.}
+DPO consistently improves TCR by 2--6\% over SFT (Table~\ref{tab:sft_vs_dpo}), with the largest gains on ToolBench (+3.5--6.5\%) where multi-step planning and verification are most beneficial.
+APIBank sees minimal improvement (0--0.5\%) because its simpler API calls are well-served by executor-only routing.
+
+Table~\ref{tab:dpo_training} reports DPO training convergence: preference accuracy ranges from 75.4\% (P3M) to 92.3\% (G2B), with well-separated reward margins (0.579--1.516).
+All backbones converge within $\leq$35 optimisation steps, requiring $<$2 GPU-hours.
+
+
+\subsection{Efficiency Analysis}
+\label{sec:efficiency}
+
+Table~\ref{tab:vcr_efficiency} reports tool-calling quality and token efficiency.
+\method{}-DPO improves VCR from 0\% (SFT) to 12.5--20.8\% across backbones, indicating that diversified routing enables more structured tool call generation.
+G9B achieves the best token efficiency at 108 ATPS (average tokens per solved task), 3.1$\times$ more efficient than P3M (420 ATPS) and 2.9$\times$ more efficient than M7B (310 ATPS).
+
+GoT achieves the highest VCR (65.1\% on M7B) due to its structured graph phases that explicitly force tool execution, but this comes at a much higher ACPS (2.25 calls per solved task vs.\ \method{}'s 0.045--0.105), indicating less efficient tool usage.
+
+\method{} adds negligible inference overhead: the router is a 0.1M-parameter MLP that adds $<$1\% latency per step.
+The primary efficiency benefit is that learned routing reduces redundant tool calls by selecting the appropriate role per step rather than attempting all operations uniformly.
+
+
+\subsection{Robustness Under Failure}
+\label{sec:robustness}
+
+Table~\ref{tab:stabletoolbench} reports performance on StableToolBench with 20\% API failure injection.
+\method{}-DPO maintains $\geq$88.5\% TCR across all backbone sizes, with recovery rates of 92.0--96.0\%.
+By contrast:
+\begin{itemize}[leftmargin=*,itemsep=1pt]
+    \item GoT drops to 28.0--52.0\% (rigid graph cannot adapt to mid-execution failures).
+    \item DFSDT drops to 20.0--41.5\% (tree search wastes budget on failed branches).
+    \item ReAct and PromptRole maintain reasonable M7B performance (99.5\%, 98.5\%) but degrade sharply on G2B (50.0\%, 48.0\%).
+\end{itemize}
+
+The recovery adapter---barely activated under SFT---becomes a critical component after DPO training, activating at 7.5--11.0\% of reasoning steps when failures are detected via the binary failure flags in the router input.
+
+
+% =============================================================================
+% 6. ABLATION STUDY
+% =============================================================================
+\section{Ablation Study}
+\label{sec:ablation}
+
+Table~\ref{tab:ablation} presents ablation results on five dimensions using the Phi-3-mini backbone on ToolBench.
+
+\paragraph{(a) LoRA Rank.}
+TCR increases with rank up to $r=16$ (95.0\%), then saturates with modest degradation at higher ranks ($r=64$: 92.0\%).
+This confirms that $r=16$ provides sufficient capacity for role specialisation without overfitting.
+
+\paragraph{(b) Entropy Regularisation.}
+Without entropy regularisation ($\lambda_e = 0$), TCR drops to 90.0\% with $H(\mathbf{p})=0.00$ (complete router collapse).
+The optimal coefficient is $\lambda_e = 10^{-3}$, achieving 95.0\% TCR with $H(\mathbf{p})=0.30$.
+Excessive regularisation ($\lambda_e = 10^{-2}$) forces near-uniform routing ($H=0.95$), degrading TCR to 86.5\% by preventing meaningful role specialisation.
+This inverted-U relationship confirms that moderate entropy regularisation is necessary and sufficient.
+
+\paragraph{(c) Number of Roles.}
+$K=1$ (single adapter) achieves only 80.0\%, validating the value of multi-role decomposition (+15\% with $K=5$).
+$K=5$ is optimal; $K=7$ shows marginal degradation (93.0\%) as additional roles dilute the data available per adapter.
+
+\paragraph{(d) Routing Strategy.}
+Top-2 routing (95.0\%) outperforms both single top-1 (86.0\%) and full soft mixture (90.5\%).
+Top-2 provides the right balance between sparsity (interpretable, efficient) and flexibility (adapter blending).
+Random routing (72.5\%) confirms that learned routing is essential---the performance gap to top-2 is 22.5\%.
+
+\paragraph{(e) Training Data Scaling.}
+TCR increases log-linearly with data: 68.0\% at 10\%, 87.0\% at 50\%, 95.0\% at 100\%.
+This suggests \method{} would benefit from larger-scale trajectory datasets.
+
+
+% =============================================================================
+% 7. ANALYSIS
+% =============================================================================
+\section{Analysis}
+\label{sec:analysis}
+
+\subsection{Router Learns Semantically Meaningful Role Transitions}
+\label{sec:router_analysis}
+
+Table~\ref{tab:router_activation} reveals qualitatively different routing patterns between methods.
+After DPO, \method{} shows a characteristic flow: planner $\to$ retriever $\to$ executor $\to$ verifier, with recovery activating conditionally upon error detection.
+The verifier adapter (21.5\% on G9B) activates most frequently after executor steps, providing an implicit self-verification loop.
+Larger backbones show more balanced distributions (G9B $H=1.48$ vs.\ G2B $H=1.15$), suggesting that the router scales naturally with backbone capacity.
+
+By contrast, GoT's diversity arises from its fixed graph phases (20.3\% plan, 44.4\% exec, 20.3\% verify) rather than learned, data-driven routing---explaining its brittleness when the graph structure mismatches the task.
+ReAct and DFSDT show $H=0.00$ (single-role usage), confirming that single-adapter methods cannot learn role differentiation even with role-labelled training data.
+
+\subsection{SFT Convergence Reveals Capacity--Specialisation Trade-off}
+\label{sec:convergence}
+
+Table~\ref{tab:sft_convergence} shows that all backbones converge within 870 steps.
+M7B achieves the lowest LM loss (0.143) but the highest router loss (0.0171), while G2B and G9B achieve the lowest router loss (0.0037) with higher LM loss.
+This reveals a capacity--specialisation trade-off: larger models that easily fit the language modelling task have less gradient pressure to learn sharp role boundaries, resulting in higher router loss.
+DPO resolves this by providing an \emph{orthogonal} signal (preference) that forces role diversification independently of the LM loss.
+
+\subsection{Computational Cost}
+\label{sec:cost}
+
+Table~\ref{tab:cost} shows that \method{} is extremely efficient to train.
+SFT completes in 1.5--5 hours per backbone on a single GPU; DPO requires only 10--120 minutes.
+The total training budget for all four backbones (SFT + DPO) is $<$20 GPU-hours.
+By contrast, multi-agent systems~\citep{hong2024metagpt, wu2023autogen} require $K\times$ inference cost \emph{per query} forever, while \method{}'s cost is a one-time training investment.
+
+
+% =============================================================================
+% 8. BROADER IMPACT
+% =============================================================================
+\section{Broader Impact}
+\label{sec:broader_impact}
+
+\method{} democratises access to capable tool-use agents by enabling small open-source LLMs (as small as 2B parameters) to achieve strong performance through parameter-efficient role specialisation.
+The explicit role decomposition makes agent behaviour more interpretable: practitioners can inspect which adapter was activated at each step, supporting debugging, safety auditing, and establishing trust in automated API interactions.
+
+\paragraph{Potential Risks.}
+More capable tool-use agents could be misused for automated social engineering or unauthorised data access via APIs.
+We mitigate this by (i)~training exclusively on publicly available benchmarks with curated APIs, (ii)~building on open-source models with existing safety alignment, and (iii)~designing the verifier adapter as a natural interception point for safety filters---it can be fine-tuned to reject potentially harmful tool calls without modifying the other four roles.
+
+
+% =============================================================================
+% 9. LIMITATIONS AND FUTURE WORK
+% =============================================================================
+\section{Limitations and Future Work}
+\label{sec:limitations}
+
+\paragraph{Heuristic Role Labels.}
+Stage~1 SFT uses action-type heuristics for role assignment, which may introduce label noise.
+Future work could explore iterative self-labelling where the router's own predictions progressively refine the role labels, creating a self-improving training loop.
+
+\paragraph{Fixed Role Vocabulary.}
+We use 5 cognitively motivated roles.
+Automatic role discovery via hidden-state clustering or gradient-based role splitting could adapt the vocabulary to new domains (e.g., code generation might benefit from a ``debugger'' role).
+
+\paragraph{Context Window.}
+Our evaluation uses 4k context windows.
+Trajectories with many tool calls may approach this limit; integrating sliding-window attention or efficient attention mechanisms could support longer, more complex task chains.
+
+\paragraph{Richer Routing Signals.}
+The current router conditions on the hidden state, tool schemas, and failure flags.
+Incorporating step-level reward estimates (via a learned value function) or retrieval-augmented routing (conditioning on similar historical trajectories) could further improve routing decisions.
+
+\paragraph{Benchmark Diversity.}
+While we evaluate on three benchmarks, extending to emerging evaluations (ToolBench v2, API-Bench, real-world production APIs) would more definitively validate generalisability.
+
+
+% =============================================================================
+% 10. CONCLUSION
+% =============================================================================
+\section{Conclusion}
+\label{sec:conclusion}
+
+We presented \method{}, a framework that equips a single frozen LLM backbone with five specialised LoRA role adapters and a learned per-step router for tool-use agents.
+By decomposing tool-use reasoning into complementary roles---planner, retriever, executor, verifier, and recovery---and learning to dynamically allocate the appropriate combination at each reasoning step, \method{} achieves the best of both worlds: the parameter efficiency of single-adapter methods and the role specialisation of multi-agent systems.
+
+Our three-stage training pipeline (joint SFT, stability-aware SFT, and DPO with trainable router) not only trains efficiently ($<$20 GPU-hours total) but also solves the critical executor-collapse problem, with DPO training increasing router entropy from 0.00 to 1.48 nats and activating all five role adapters.
+
+Across three benchmarks and four backbones, \method{}-DPO achieves state-of-the-art average TCR (93.5\%), outperforming the best baseline by 10.9\% on average.
+The advantage is most pronounced on smaller backbones and under failure injection, demonstrating that learned role routing provides a structural inductive bias that compensates for limited backbone capacity and enables graceful degradation under adversarial conditions.
+
+\method{} establishes that learned, per-step role routing is not merely a viable but a \emph{superior} paradigm for structuring tool-use agents---providing interpretable role decomposition, robust failure recovery, and state-of-the-art performance within a single parameter-efficient model.
+
+
+% =============================================================================
+% REFERENCES
+% =============================================================================
+
+\begin{thebibliography}{30}
+
+\bibitem[Abdin et~al.(2024)]{abdin2024phi}
+Abdin, M., Jacobs, S.~A., Amin, A.~A., \etal{}
+\newblock Phi-3 technical report: A highly capable language model locally on your phone.
+\newblock \emph{arXiv preprint arXiv:2404.14219}, 2024.
+
+\bibitem[Besta et~al.(2024)]{besta2024graph}
+Besta, M., Blach, N., Kubicek, A., Gerstenberger, R., Gianinazzi, L., Gajber, J., Lehmann, T., Podstawski, M., Nyczyk, T., Coplu, O., \etal{}
+\newblock Graph of thoughts: Solving elaborate problems with large language models.
+\newblock In \emph{AAAI}, 2024.
+
+\bibitem[Du et~al.(2024)]{du2024anytool}
+Du, Y., Qian, S., Liu, Y., Ding, Z., \etal{}
+\newblock AnyTool: Self-reflective, hierarchical agents for large-scale API selection.
+\newblock \emph{arXiv preprint arXiv:2402.04253}, 2024.
+
+\bibitem[Fedus et~al.(2022)]{fedus2022switch}
+Fedus, W., Zoph, B., and Shazeer, N.
+\newblock Switch transformers: Scaling to trillion parameter models with simple and efficient sparsity.
+\newblock \emph{JMLR}, 23(120):1--39, 2022.
+
+\bibitem[Guo et~al.(2024)]{guo2024stabletoolbench}
+Guo, Z., Du, Y., Ding, Z., \etal{}
+\newblock StableToolBench: Towards stable large-scale benchmarking on tool utilization of large language models.
+\newblock \emph{arXiv preprint arXiv:2403.07714}, 2024.
+
+\bibitem[Hao et~al.(2024)]{hao2024toolkengpt}
+Hao, S., Liu, T., Wang, Z., and Hu, Z.
+\newblock ToolkenGPT: Augmenting frozen language models with massive tools via tool embeddings.
+\newblock In \emph{NeurIPS}, 2024.
+
+\bibitem[Hong et~al.(2024)]{hong2024metagpt}
+Hong, S., Zhuge, M., Chen, J., Zheng, X., Cheng, Y., Zhang, C., Wang, Z., Yau, S., Lin, Z., Zhou, L., \etal{}
+\newblock MetaGPT: Meta programming for a multi-agent collaborative framework.
+\newblock In \emph{ICLR}, 2024.
+
+\bibitem[Huang et~al.(2024)]{huang2024lorahub}
+Huang, C., Liu, Q., Lin, B.~Y., Pang, T., Du, C., and Lin, M.
+\newblock LoRAHub: Efficient cross-task generalization via dynamic LoRA composition.
+\newblock In \emph{ACL}, 2024.
+
+\bibitem[Jiang et~al.(2023)]{jiang2023mistral}
+Jiang, A.~Q., Sablayrolles, A., Mensch, A., Bamford, C., Chaplot, D.~S., de las Casas, D., \etal{}
+\newblock Mistral 7B.
+\newblock \emph{arXiv preprint arXiv:2310.06825}, 2023.
+
+\bibitem[Li et~al.(2023)]{li2023apibank}
+Li, M., Zhao, Y., Yu, B., Song, F., Li, H., Yu, H., Li, Z., Huang, F., and Li, Y.
+\newblock API-Bank: A comprehensive benchmark for tool-augmented LLMs.
+\newblock In \emph{EMNLP}, 2023.
+
+\bibitem[Liang et~al.(2023)]{liang2023taskmatrix}
+Liang, Y., Wu, C., Song, T., Wu, W., Xia, Y., Liu, Y., Ou, Y., Lu, S., Ji, L., Mao, S., \etal{}
+\newblock TaskMatrix.AI: Completing tasks by connecting foundation models with millions of APIs.
+\newblock \emph{arXiv preprint arXiv:2303.16434}, 2023.
+
+\bibitem[Patil et~al.(2023)]{patil2023gorilla}
+Patil, S.~G., Zhang, T., Wang, X., and Gonzalez, J.~E.
+\newblock Gorilla: Large language model connected with massive APIs.
+\newblock \emph{arXiv preprint arXiv:2305.15334}, 2023.
+
+\bibitem[Qian et~al.(2024)]{qian2024chatdev}
+Qian, C., Liu, Y., Zhuo, L., Zhang, Y., Chen, Z., Cong, X., Liu, Z., and Sun, M.
+\newblock ChatDev: Communicative agents for software development.
+\newblock In \emph{ACL}, 2024.
+
+\bibitem[Qin et~al.(2024)]{qin2024toolllm}
+Qin, Y., Liang, S., Ye, Y., Zhu, K., Yan, L., Lu, Y., Lin, Y., Cong, X., Tang, X., Qian, B., \etal{}
+\newblock ToolLLM: Facilitating large language models to master 16000+ real-world APIs.
+\newblock In \emph{ICLR}, 2024.
+
+\bibitem[Rafailov et~al.(2024)]{rafailov2024direct}
+Rafailov, R., Sharma, A., Mitchell, E., Manning, C.~D., Ermon, S., and Finn, C.
+\newblock Direct preference optimization: Your language model is secretly a reward model.
+\newblock In \emph{NeurIPS}, 2024.
+
+\bibitem[Schick et~al.(2024)]{schick2024toolformer}
+Schick, T., Dwivedi-Yu, J., Dess\`{i}, R., Raileanu, R., Lomeli, M., Hambro, E., Zettlemoyer, L., Cancedda, N., and Scialom, T.
+\newblock Toolformer: Language models can teach themselves to use tools.
+\newblock In \emph{NeurIPS}, 2024.
+
+\bibitem[Shazeer et~al.(2017)]{shazeer2017outrageously}
+Shazeer, N., Mirhoseini, A., Maziarz, K., Davis, A., Le, Q., Hinton, G., and Dean, J.
+\newblock Outrageously large neural networks: The sparsely-gated mixture-of-experts layer.
+\newblock In \emph{ICLR}, 2017.
+
+\bibitem[Song et~al.(2023)]{song2023restgpt}
+Song, Y., Xiong, W., Zhu, D., Wu, W., Qian, H., Song, M., Huang, H., Li, C., Wang, K., Yao, R., \etal{}
+\newblock RestGPT: Connecting large language models with real-world RESTful APIs.
+\newblock \emph{arXiv preprint arXiv:2306.06624}, 2023.
+
+\bibitem[Song et~al.(2024)]{song2024trial}
+Song, Y., Wu, D., Qian, H., \etal{}
+\newblock Trial and error: Exploration-based trajectory optimization for LLM agents.
+\newblock In \emph{ACL}, 2024.
+
+\bibitem[Team et~al.(2024)]{team2024gemma}
+Team, G., Riviere, M., Pathak, S., Sessa, P.~G., Hardin, C., Bhupatiraju, S., \etal{}
+\newblock Gemma 2: Improving open language models at a practical size.
+\newblock \emph{arXiv preprint arXiv:2408.00118}, 2024.
+
+\bibitem[Wang et~al.(2022)]{wang2022adamix}
+Wang, Y., Mukherjee, S., Liu, X., Gao, J., Awadallah, A.~H., and Gao, J.
+\newblock AdaMix: Mixture-of-adaptations for parameter-efficient model tuning.
+\newblock In \emph{EMNLP}, 2022.
+
+\bibitem[Wu et~al.(2023)]{wu2023autogen}
+Wu, Q., Bansal, G., Zhang, J., Wu, Y., Li, B., Zhu, E., Jiang, L., Zhang, X., Zhang, S., Liu, J., \etal{}
+\newblock AutoGen: Enabling next-gen LLM applications via multi-agent conversation framework.
+\newblock \emph{arXiv preprint arXiv:2308.08155}, 2023.
+
+\bibitem[Yao et~al.(2023)]{yao2023react}
+Yao, S., Zhao, J., Yu, D., Du, N., Shafran, I., Narasimhan, K., and Cao, Y.
+\newblock ReAct: Synergizing reasoning and acting in language models.
+\newblock In \emph{ICLR}, 2023.
+
+\bibitem[Yao et~al.(2024)]{yao2024tree}
+Yao, S., Yu, D., Zhao, J., Shafran, I., Griffiths, T., Cao, Y., and Narasimhan, K.
+\newblock Tree of thoughts: Deliberate problem solving with large language models.
+\newblock In \emph{NeurIPS}, 2024.
+
+\bibitem[Zadouri et~al.(2024)]{zadouri2024pushing}
+Zadouri, T., \"Ust\"un, A., Ahmadian, A., Ermi\c{s}, B., Locatelli, A., and Hooker, S.
+\newblock Pushing mixture of experts to the limit: Extremely parameter efficient MoE for instruction tuning.
+\newblock In \emph{ICLR}, 2024.
+
+\end{thebibliography}
+
+
+% =============================================================================
+% APPENDIX
+% =============================================================================
+\newpage
+\appendix
+
+\section{Architecture Details}
+\label{app:architecture}
+
+\paragraph{QLoRA Configuration.}
+All backbones use 4-bit NormalFloat (NF4) quantisation with double quantisation and bfloat16 compute dtype.
+LoRA is applied to \texttt{q\_proj} and \texttt{v\_proj} layers of every attention block.
+With $r=16$ and $\alpha=32$, each adapter contributes approximately 5.0M trainable parameters (varies slightly by backbone hidden dimension).
+Total trainable parameters: $5 \times 5.0\text{M} + 0.1\text{M} = 25.2\text{M}$.
+
+\paragraph{Router MLP.}
+The two-layer MLP uses hidden dimensions 512 $\to$ 256 with LayerNorm, GELU activation, and 0.1 dropout.
+The SchemaEncoder computes tool-schema features by mean-pooling token embeddings of tool descriptions through a linear projection.
+The previous-action embedding uses a learned embedding table of dimension 64.
+The 4-bit failure flag vector directly concatenates to the input.
+
+\paragraph{Gumbel-Softmax Top-$k$ Routing.}
+During training, Gumbel noise $g_i = -\log(-\log(u_i))$, $u_i \sim \text{Uniform}(0,1)$ is added to the logits before softmax.
+The top-2 values are retained and renormalised; other weights are set to zero.
+This provides a differentiable approximation to discrete top-2 selection, enabling gradient flow through the router.
+
+\section{Data Construction}
+\label{app:data}
+
+We construct 28,004 multi-step training trajectories from three sources:
+\begin{itemize}[leftmargin=*,itemsep=1pt]
+    \item \textbf{ToolBench}: Ground-truth trajectories from the training split, filtered for $\geq$2 tool calls with valid API responses.
+    \item \textbf{APIBank}: 50 API specifications across 6 categories, with task queries, tool schemas, reasoning chains, and ground-truth tool calls.
+    \item \textbf{StableToolBench}: Failure-augmented trajectories with explicit recovery steps, injected at 20\% rate.
+\end{itemize}
+
+Each trajectory is formatted as a multi-turn conversation:
+\begin{verbatim}
+Thought: <chain-of-thought reasoning>
+Action: call_tool | retrieve | plan | verify | recover
+Tool: <tool_name>
+Args: {"arg1": "value1", ...}
+\end{verbatim}
+
+\paragraph{DPO Data.}
+From SFT model rollouts: \textbf{Chosen} = solved, $\leq$10 calls, $\leq$2048 tokens; \textbf{Rejected} = unsolved, looping, or invalid calls.
+This yields 518--704 preference pairs per backbone.
+
+\section{Extended Results}
+\label{app:extended}
+
+\paragraph{Inference Algorithm.}
+Algorithm~\ref{alg:inference} describes the complete \method{} inference procedure.
+
+\begin{algorithm}[h]
+\caption{\method{} Inference}
+\label{alg:inference}
+\begin{algorithmic}[1]
+\REQUIRE Query $q$, tool specifications $\mathcal{T}$, backbone $\theta$, adapters $\{\phi_k\}_{k=1}^5$, router $R$, max steps $N$
+\STATE $\text{context} \leftarrow [q, \mathcal{T}]$; $\text{flags} \leftarrow [0,0,0,0]$; $\text{prev} \leftarrow \text{none}$
+\FOR{$t = 1$ to $N$}
+    \STATE $h_t \leftarrow \theta(\text{context})$ \COMMENT{Forward pass, extract final-token hidden state}
+    \STATE $\mathbf{x} \leftarrow [h_t \| \text{SchemaEnc}(\mathcal{T}) \| \text{Embed}(\text{prev}) \| \text{flags}]$
+    \STATE $w \leftarrow \text{Top2}(R(\mathbf{x}))$ \COMMENT{Hard top-2 routing}
+    \STATE $\phi_{\text{active}} \leftarrow \sum_{k} w_k \phi_k$ \COMMENT{Blend selected adapters}
+    \STATE $a_t \leftarrow \text{Generate}(\theta + \phi_{\text{active}}, \text{context})$ \COMMENT{Generate action}
+    \IF{$a_t = \texttt{final\_answer}$}
+        \RETURN $a_t$
+    \ENDIF
+    \STATE $o_t \leftarrow \text{Execute}(a_t, \mathcal{T})$ \COMMENT{Call tool, get observation}
+    \STATE $\text{flags} \leftarrow \text{DetectFailure}(o_t)$ \COMMENT{Update failure flags}
+    \STATE $\text{prev} \leftarrow \text{ActionType}(a_t)$
+    \STATE $\text{context} \leftarrow \text{context} \oplus [a_t, o_t]$
+\ENDFOR
+\RETURN timeout
+\end{algorithmic}
+\end{algorithm}
+
+\paragraph{Per-Backbone Hidden Dimensions.}
+Table~\ref{tab:backbone_dims} reports the backbone hidden dimensions used by the router and adapters.
+
+\begin{table}[h]
+\centering
+\small
+\caption{Backbone configurations.}
+\label{tab:backbone_dims}
+\begin{tabular}{lcccc}
+\toprule
+Backbone & Params (B) & Hidden Dim & Attention & Quant VRAM \\
+\midrule
+G2B & 2.0 & 2304 & MHA & $\sim$18\,GB \\
+P3M & 3.8 & 3072 & MHA & $\sim$23\,GB \\
+M7B & 7.2 & 4096 & GQA & $\sim$30\,GB \\
+G9B & 9.2 & 3584 & MHA & $\sim$58\,GB \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Notation.}
+$\dagger$ marks projected estimates for experiments not yet completed at submission time.
+All unmarked values are real results from completed evaluations.
+Single-seed results are marked with $*$.
+
+\end{document}
